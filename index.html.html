@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>3D Tornado - High Performance</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #040608; font-family: sans-serif; }
+        #ui {
+            position: absolute; top: 20px; left: 20px;
+            color: white; background: rgba(0,0,0,0.8);
+            padding: 15px; border-radius: 8px; z-index: 10;
+            width: 200px; border: 1px solid #444;
+        }
+        input { width: 100%; cursor: pointer; }
+        button { 
+            width: 100%; padding: 10px; cursor: pointer; 
+            background: #27ae60; border: none; color: white; 
+            font-weight: bold; border-radius: 4px; margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <div style="font-weight:bold; color:#88ccff; margin-bottom:5px;">🌪️ TORNADO SIM</div>
+    <input type="range" min="0" max="20" step="1" value="8" id="kSlider">
+    <button id="rebuildBtn">REBUILD HOUSE</button>
+    <div id="performance" style="font-size: 10px; color: #666; margin-top: 5px;">Optimized for Performance</div>
+</div>
+
+<script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // --- SETUP ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x06080a);
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(50, 40, 50);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: false }); // Antialias off for speed
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Limit pixel ratio
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+    sun.position.set(30, 50, 30);
+    scene.add(sun, new THREE.AmbientLight(0xffffff, 0.4));
+
+    // --- SOLID GROUND ---
+    const ground = new THREE.Mesh(
+        new THREE.BoxGeometry(400, 2, 400),
+        new THREE.MeshStandardMaterial({ color: 0x111111 })
+    );
+    ground.position.y = -1;
+    scene.add(ground, new THREE.GridHelper(400, 40, 0x333333, 0x222222));
+
+    let tornadoPos = new THREE.Vector3(25, 0, 25);
+    let power = 8.0;
+
+    // --- OPTIMIZED PARTICLES ---
+    function createVortex(count, size, color, opacity) {
+        const geo = new THREE.BufferGeometry();
+        const pos = new Float32Array(count * 3);
+        const meta = [];
+        for (let i = 0; i < count; i++) {
+            meta.push({
+                angle: Math.random() * Math.PI * 2,
+                height: Math.random() * 50,
+                baseRadius: 2 + Math.random() * 3,
+                speed: 0.05 + Math.random() * 0.1
+            });
+        }
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        return { mesh: new THREE.Points(geo, new THREE.PointsMaterial({ size, color, transparent: true, opacity })), meta };
+    }
+
+    // Reduced count significantly: 2000 total
+    const funnel = createVortex(2000, 0.4, 0x777777, 0.4); 
+    scene.add(funnel.mesh);
+
+    // --- HOUSE ---
+    let blocks = [];
+    let debris = [];
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xcccccc });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x773333 });
+
+    function initHouse() {
+        blocks.forEach(b => scene.remove(b));
+        debris.forEach(d => scene.remove(d));
+        blocks = []; debris = [];
+
+        // Simplified House (Fewer blocks = less lag)
+        for (let x = -3; x <= 3; x += 2) {
+            for (let z = -3; z <= 3; z += 2) {
+                if (Math.abs(x) > 2 || Math.abs(z) > 2) {
+                    for (let y = 1; y <= 6; y += 2) {
+                        const m = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.8, 1.8), wallMat);
+                        m.position.set(x, y, z);
+                        m.velocity = new THREE.Vector3();
+                        m.isAnchored = true;
+                        scene.add(m);
+                        blocks.push(m);
+                    }
+                }
+            }
+        }
+        // Simplified Roof
+        for (let x = -4; x <= 4; x += 2) {
+            for (let z = -4; z <= 4; z += 2) {
+                const peak = 8 + (3 - Math.abs(x));
+                const m = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.5, 1.8), roofMat);
+                m.position.set(x, peak, z);
+                m.velocity = new THREE.Vector3();
+                m.isAnchored = true;
+                scene.add(m);
+                blocks.push(m);
+            }
+        }
+    }
+    initHouse();
+
+    // --- LOGIC ---
+    document.getElementById("kSlider").oninput = (e) => power = parseFloat(e.target.value);
+    document.getElementById("rebuildBtn").onclick = initHouse;
+
+    window.addEventListener('mousedown', (e) => {
+        const mouse = new THREE.Vector2((e.clientX/window.innerWidth)*2-1, -(e.clientY/window.innerHeight)*2+1);
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(mouse, camera);
+        const hit = raycaster.intersectObject(ground);
+        if (hit.length > 0) tornadoPos.copy(hit[0].point);
+    });
+
+    function updatePhysics(obj) {
+        if (obj.isDone) return;
+        const dx = obj.position.x - tornadoPos.x;
+        const dz = obj.position.z - tornadoPos.z;
+        const distSq = dx*dx + dz*dz;
+        
+        if (distSq < 400) { // 20 units distance
+            const dist = Math.sqrt(distSq) + 0.1;
+            const force = (1 - dist / 20) * power;
+            
+            if (force > 1.5) obj.isAnchored = false;
+
+            if (!obj.isAnchored) {
+                obj.velocity.x -= (dz / dist) * 0.05 * force;
+                obj.velocity.z += (dx / dist) * 0.05 * force;
+                obj.velocity.x -= (dx / dist) * 0.02 * force;
+                obj.velocity.z -= (dz / dist) * 0.02 * force;
+                obj.velocity.y += (0.04 * force) / (dist * 0.3 + 1);
+            }
+        }
+
+        if (!obj.isAnchored) {
+            obj.velocity.y -= 0.02;
+            obj.velocity.multiplyScalar(0.97);
+            obj.position.add(obj.velocity);
+            if (obj.position.y < 0.5) { obj.position.y = 0.5; obj.velocity.y = 0; }
+            if (obj.position.y > 60) obj.isDone = true; // Clean up off-screen
+        }
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+
+        // Funnel Update (Optimized Loop)
+        const pos = funnel.mesh.geometry.attributes.position.array;
+        const meta = funnel.meta;
+        for (let i = 0; i < meta.length; i++) {
+            const p = meta[i];
+            p.angle += p.speed * (power * 0.05 + 1);
+            p.height += 0.3; if (p.height > 50) p.height = 0;
+            const r = p.baseRadius + (p.height * p.height * 0.015);
+            pos[i*3] = tornadoPos.x + Math.cos(p.angle) * r;
+            pos[i*3+1] = p.height;
+            pos[i*3+2] = tornadoPos.z + Math.sin(p.angle) * r;
+        }
+        funnel.mesh.geometry.attributes.position.needsUpdate = true;
+
+        for(let i=0; i<blocks.length; i++) updatePhysics(blocks[i]);
+        
+        renderer.render(scene, camera);
+    }
+    animate();
+</script>
+</body>
+</html>
